@@ -20,7 +20,6 @@ LEAD = {
     "list_pieces": ("Let me list your pieces from the board.", "Reading the material off the board.",
                     "Checking what's still on."),
     "ask_chessbot": ("Let me look that up.", "Checking the knowledge base.", "Pulling that from the chess KB."),
-    "normalize_human_chat": ("Let me clean up the message first.", "Normalizing what you said before I route it."),
     "python": ("Let me compute that exactly.", "Running a quick script now.", "Let me get the exact figure with Python."),
 }
 
@@ -42,8 +41,10 @@ def guiding(seed: int, i: int = 0) -> str:
 
 
 def ask(text: str, seed: int, i: int = 0) -> str:
-    """Append a guiding question to a coaching final (idempotent on '?')."""
+    """Sometimes append a guiding question; direct answers must be the default."""
     text = text.rstrip()
     if text.endswith("?"):
+        return text
+    if random.Random(seed * 17 + i).randrange(20) != 0:
         return text
     return f"{text} {guiding(seed, i)}"

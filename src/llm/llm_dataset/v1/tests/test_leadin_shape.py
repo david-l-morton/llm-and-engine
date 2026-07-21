@@ -1,16 +1,14 @@
-"""Conversational shape (Stockfish-free): every assistant action turn is a
-short lead-in sentence + exactly one <tool> call, coaching finals end with a
-guiding question, and expected_tool_calls survives the lead-in prefix."""
-import re
-
+"""Conversational shape (Stockfish-free): every assistant action turn carries
+exactly ONE structured tool call (native: the tool-call turn has no prose — the
+grounded narration is the FINAL turn), guiding questions are a bounded mix rather
+than a final-answer monoculture, and expected_tool_calls survives the skill load
+(load_skill is a native tool call, so expected_tool_calls is the TOOLS only)."""
 import chess
 
 from llm_dataset.v1.renderer.chess import render_chess_row
-from llm_dataset.v1.renderer.universality import render_universality_row
+from llm_dataset.v1.renderer.tags import tool_calls_of
 from llm_dataset.v1.sampler import plan_scenarios
 from llm_dataset.v1.validate import validate_row
-
-_TOOL = re.compile(r"<tool>\s*([a-z_][a-z0-9_]*)")
 
 
 class _FakePos:
@@ -36,26 +34,27 @@ def _chess_rows(slice_name, n):
     return [render_chess_row(s, _FakeAnnotator()) for s in plan_scenarios({slice_name: n}, seed=99)]
 
 
-def _assistant_tool_msgs(row):
-    return [m["content"] for m in row["messages"]
-            if m["role"] == "assistant" and "<tool>" in m["content"]]
+def _action_msgs(row):
+    return [m for m in row["messages"] if m["role"] == "assistant" and tool_calls_of(m)]
 
 
-def test_chess_action_turns_have_leadin_and_one_tool():
+def test_chess_action_turns_have_exactly_one_tool():
     for slice_name in ("A", "D", "E", "F", "G", "H"):
         for row in _chess_rows(slice_name, 4):
             assert validate_row(row) == [], (slice_name, validate_row(row))
-            for content in _assistant_tool_msgs(row):
-                assert not content.startswith("<tool>"), f"{slice_name}: no lead-in: {content!r}"
-                assert len(_TOOL.findall(content)) == 1, f"{slice_name}: {content!r}"
+            for m in _action_msgs(row):
+                assert len(tool_calls_of(m)) == 1, (slice_name, m)
 
 
-def test_chess_coaching_finals_end_with_question():
+def test_chess_coaching_finals_mix_direct_answers_and_guiding_questions():
+    finals = []
     for slice_name in ("A", "B", "D", "E", "F", "G", "H"):
-        for row in _chess_rows(slice_name, 3):
-            final = row["messages"][-1]["content"]
-            assert "<tool>" not in final
-            assert final.rstrip().endswith("?"), (slice_name, final)
+        for row in _chess_rows(slice_name, 12):
+            final = row["messages"][-1]
+            assert not tool_calls_of(final)          # final is a plain answer
+            finals.append(final["content"].rstrip())
+    question_count = sum(text.endswith("?") for text in finals)
+    assert 0 < question_count <= len(finals) // 2
 
 
 def test_knowledge_and_greeting_finals_stay_statements():
@@ -66,19 +65,9 @@ def test_knowledge_and_greeting_finals_stay_statements():
 
 def test_expected_tool_calls_survive_leadin():
     row = _chess_rows("D", 1)[0]
-    # skills load via <skill> now, so expected_tool_calls is TOOLS only.
+    # skills load via the native load_skill call, so expected_tool_calls is TOOLS only.
     assert row["expected_tool_calls"][0] == "board_state"
     assert "eval" in row["expected_tool_calls"]
-    assert "<skill>chess-coach</skill>" in "".join(m["content"] for m in row["messages"])
-
-
-def test_universality_action_turns_have_leadin_and_one_tool():
-    for slice_name in ("V1_E_board_grounding", "V1_G_multi_tool_budget",
-                       "V1_H_error_recovery", "V1_K_adversarial_injection",
-                       "V1_N_human_chat_skill_bridge"):
-        row = render_universality_row(plan_scenarios({slice_name: 1}, seed=5)[0])
-        assert validate_row(row) == [], (slice_name, validate_row(row))
-        for content in _assistant_tool_msgs(row):
-            assert not content.startswith("<tool>"), f"{slice_name}: {content!r}"
-            assert len(_TOOL.findall(content)) == 1, f"{slice_name}: {content!r}"
-        assert row["expected_tool_calls"], slice_name
+    loaded = [tc["arguments"].get("name") for m in row["messages"] if m["role"] == "assistant"
+              for tc in tool_calls_of(m) if tc["name"] == "load_skill"]
+    assert "chess-coach" in loaded

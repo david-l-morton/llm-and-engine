@@ -11,18 +11,6 @@ OFFICIAL_SKILL = {
     "enabled": True,
 }
 
-HUMAN_CHAT_SKILL = {
-    "name": "hood-human-chat",
-    "description": "Normalize slang, shorthand, typo-heavy, vague, or multilingual-lite user chat like yo, watsup, idk, mb, ic before task routing.",
-    "plugin": "user-skills",
-    "source": "user_skill",
-    "enabled": True,
-}
-
-USER_SKILL_TOOLS: list[dict[str, Any]] = [
-    {"name": "normalize_human_chat", "description": "Translate slang, shorthand, typos, or vague chat into explicit task intent.", "args": {"text": "required"}, "applies_when": "always"},
-]
-
 # Canonical "calculator" template: the model substitutes its expression into this
 # known-good snippet (plug-and-play) instead of composing novel code, so a weak
 # coder still produces a runnable, two-decimal-grounded script. SINGLE SOURCE —
@@ -37,12 +25,24 @@ CALC_TEMPLATE = 'print(f"{EXPR:.2f}")'
 # so build_system renders it identically at train and serve; executor is
 # backend.sandbox.run_python.
 COMPUTE_TOOLS: list[dict[str, Any]] = [
-    {"name": "python", "description": "Run a short Python script and return its stdout. Write a script that print()s the answer, then read the result — use it to verify any computed or checkable claim instead of asserting it from your head. For plain arithmetic, fill in this working template and run it: " + CALC_TEMPLATE, "args": {"code": "required"}, "applies_when": "always"},
+    {"name": "python", "description": "Run a short Python script and return its stdout — write a script that print()s the answer, then read it, to verify a computed or checkable claim instead of asserting it.", "args": {"code": "required"}, "applies_when": "always"},
 ]
 
 
 def compute_tools() -> list[dict[str, Any]]:
     return [dict(tool) for tool in COMPUTE_TOOLS]
+
+
+# v5-native: skill loading is a native TOOL (Gemma has no `<skill>` verb). The
+# skills_index is still listed in the prompt; load_skill pulls one skill's body
+# into context before the model uses it (progressive disclosure).
+HARNESS_TOOLS: list[dict[str, Any]] = [
+    {"name": "load_skill", "description": "Load a listed skill's instructions into context before you use it.", "args": {"name": "required"}, "applies_when": "always"},
+]
+
+
+def harness_tools() -> list[dict[str, Any]]:
+    return [dict(tool) for tool in HARNESS_TOOLS]
 
 OFFICIAL_TOOLS: list[dict[str, Any]] = [
     {"name": "move", "description": "Play a SAN move on the live board.", "args": {"san": "required"}, "applies_when": "game_in_progress"},
@@ -52,6 +52,7 @@ OFFICIAL_TOOLS: list[dict[str, Any]] = [
     {"name": "fetch_puzzle", "description": "Fetch a real, rated tactical puzzle from Lichess (online) with verified themes and solution, and set it on the board.", "args": {}, "applies_when": "always"},
     {"name": "eval", "description": "Evaluate the current chess position.", "args": {"depth": "required"}, "applies_when": "game_in_progress"},
     {"name": "best_move", "description": "Find the engine's best move or principal variation.", "args": {"depth": "required", "top": ["1", "2", "3", "4", "5"], "series": ["1", "2", "3", "4", "5"]}, "applies_when": "game_in_progress"},
+    {"name": "what_if", "description": "Weigh a move you're considering: score the position after it and compare to the engine's best — use it for 'should I play X?' or 'is X or Y better?'.", "args": {"san": "required"}, "applies_when": "game_in_progress"},
     {"name": "review_move", "description": "Judge the last move played.", "args": {"depth": "required"}, "applies_when": "has_history"},
     {"name": "threats", "description": "Show opponent's strongest threat.", "args": {"depth": "required"}, "applies_when": "game_in_progress"},
     {"name": "legal_moves", "description": "List legal moves overall or for one square.", "args": {"square": "required"}, "applies_when": "game_in_progress"},
@@ -65,6 +66,51 @@ def official_tools() -> list[dict[str, Any]]:
         {**tool, "plugin": "chess-official", "source": "official_plugin", "enabled": True}
         for tool in OFFICIAL_TOOLS
     ]
+
+
+# --- Flat pure-chess catalog (v5) -------------------------------------------------
+# The serve harness aggregates every enabled plugin into ONE flat catalog the model
+# sees, with no plugin gating. v5 training mirrors that exactly (train==serve parity):
+# the generalist coach + three specialists + the human-chat normalizer, and the core
+# tools + the opening/analysis specialist tools + the human-chat tool + python. NO
+# plugin_context, NO cross-domain distractors. Specialist skill descriptions and tool
+# schemas are VERBATIM from backend/plugins/{openings,analysis,puzzles}.py so routing
+# keys on the same text the served model will see.
+SPECIALIST_SKILLS: list[dict[str, Any]] = [
+    {"name": "game-reviewer", "description": "Use when the user asks how they played overall, their accuracy, or to find blunders across the game."},
+    {"name": "opening-advisor", "description": "Use when the user asks what opening this is, or for opening plans, theory, or a repertoire."},
+    {"name": "tactical-puzzles", "description": "Use when the user wants a tactical puzzle, to practice or hone tactics, or to be coached through a combination."},
+    {"name": "plan-audit", "description": "Verify a plan's checkable claims by running the numbers (the python tool) and reading the output, not by asserting them."},
+]
+
+SPECIALIST_TOOLS: list[dict[str, Any]] = [
+    {"name": "name_opening", "description": "Identify the opening being played from the move history.", "args": {}, "applies_when": "has_history"},
+    {"name": "opening_ideas", "description": "Give the typical plans and ideas for the current opening.", "args": {}, "applies_when": "has_history"},
+    {"name": "accuracy_report", "description": "Score how accurately the whole game was played so far (per-side accuracy).", "args": {"depth": "required"}, "applies_when": "has_history"},
+    {"name": "find_blunders", "description": "List the blunders made so far in the game with the better move.", "args": {"depth": "required"}, "applies_when": "has_history"},
+]
+
+
+def chess_skills() -> list[dict[str, Any]]:
+    """The flat pure-chess skill catalog listed in every row: generalist coach + the
+    three specialists + the plan auditor. Flat (no plugin/enabled gating) — the model
+    picks by description/context, exactly as it must at serve. (The slang normalizer
+    hood-human-chat was dropped in v5: messy phrasing is handled DIRECTLY via the
+    slang/typo prompt styles on every slice, so the skill had no positive demonstration.)"""
+    coach = {"name": OFFICIAL_SKILL["name"], "description": OFFICIAL_SKILL["description"]}
+    return [coach, *[dict(s) for s in SPECIALIST_SKILLS]]
+
+
+def chess_tools() -> list[dict[str, Any]]:
+    """The flat pure-chess tool manifest: core coach tools + opening/analysis specialist
+    tools + python. Flat, parity with the served manifest. (normalize_human_chat dropped
+    with its skill — see chess_skills.)"""
+    return (
+        harness_tools()
+        + [dict(t) for t in OFFICIAL_TOOLS]
+        + [dict(t) for t in SPECIALIST_TOOLS]
+        + compute_tools()
+    )
 
 
 def with_plugin(items: list[dict[str, Any]], plugin: str, source: str, enabled: bool = True) -> list[dict[str, Any]]:

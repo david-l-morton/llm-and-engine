@@ -1,27 +1,15 @@
 from __future__ import annotations
 
+# v5 pure-chess slice set: chess coaching core (A-K) + multi-turn + the chess-refocused
+# keystones. The cross-domain universality/marketplace/routing slices (V1_A-O, V1_Q) were
+# dropped with their renderers (archived to legacy [ignore]/).
 SLICES = (
     "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K",
-    "V1_A_skill_index_selection",
-    "V1_B_skill_conflict_and_absence",
-    "V1_C_dynamic_tool_schema",
-    "V1_D_tool_unavailable_and_readonly",
-    "V1_E_board_grounding",
-    "V1_F_special_chess_rules",
-    "V1_G_multi_tool_budget",
-    "V1_H_error_recovery",
-    "V1_I_eval_language",
-    "V1_J_no_tool_and_mixed_intent",
-    "V1_K_adversarial_injection",
-    "V1_L_rejects_and_audit_fixtures",
-    "V1_M_marketplace_navigation",
-    "V1_N_human_chat_skill_bridge",
-    "V1_O_cross_domain_skill_routing",
     "V1_P_multiturn_followup",
-    "V1_Q_no_skill_direct",
     "V1_R_compute_grounding",
     "V1_S_compound_plan",
     "V1_T_audited_plan",
+    "V1_U_specialist_routing",
 )
 
 FINAL_NO_XML = "final_no_xml"
@@ -46,15 +34,22 @@ HARNESS_RULES = (
     "multi-skill composition accepted coverage",
 )
 
-ROW_KINDS = ("harness_chess", "universality", "skill_routing", "compute", "compound_plan", "audited_plan")
+ROW_KINDS = ("harness_chess", "compute", "compound_plan", "audited_plan", "specialist_routing")
 
 OFFICIAL_PLUGIN = "chess-official"
 USER_SKILLS_PLUGIN = "user-skills"
 
+# The full FLAT pure-chess tool name set (no plugin gating — the serve harness
+# aggregates plugins into one flat catalog the model sees, so training mirrors that).
+# Capabilities that were plugin tools (openings/analysis/puzzles) are listed here as
+# plain chess tools; what_if is the one genuinely new coach tool. Kept in sync with
+# catalog.OFFICIAL_TOOLS + the position tools — that catalog is the live source of truth.
 REAL_TOOL_NAMES = (
-    "move", "eval", "best_move", "review_move", "threats",
-    "legal_moves", "undo", "list_pieces", "ask_chessbot",
-    "board_state", "normalize_human_chat", "python",
+    "move", "eval", "best_move", "what_if", "review_move", "threats",
+    "legal_moves", "undo", "list_pieces", "ask_chessbot", "board_state",
+    "new_game", "load_fen", "random_position", "fetch_puzzle",
+    "name_opening", "opening_ideas", "accuracy_report", "find_blunders",
+    "python",
 )
 # Skills are loaded with the <skill>NAME</skill> verb, NOT a load_skill tool.
 SKILL_VERB_OPEN, SKILL_VERB_CLOSE = "<skill>", "</skill>"

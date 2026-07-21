@@ -38,6 +38,18 @@ def format_score(kind: str, val) -> str:
     return f"{int(val) / 100:+.2f}"
 
 
+def _piece_summary(board: chess.Board) -> str:
+    parts = []
+    names = {chess.WHITE: "white", chess.BLACK: "black"}
+    for color in (chess.WHITE, chess.BLACK):
+        items = []
+        for sq, piece in sorted(board.piece_map().items()):
+            if piece.color == color:
+                items.append(f"{piece.symbol().upper()}={chess.square_name(sq)}")
+        parts.append(f"{names[color]}:[{', '.join(items) or 'none'}]")
+    return "; ".join(parts)
+
+
 def _arg_hint(schema: dict | None) -> str:
     """Render a tool's manifest args as a fill-in call template: a required arg -> `arg=<arg>`,
     an enum arg -> `arg=<opt|opt>`. Used by the tool-as-skill corrective error so the model sees
@@ -79,7 +91,8 @@ def validate_call(name: str, args: dict[str, str]) -> str | None:
         arg, example = req
         if not args.get(arg):
             return (f"error: tool '{name}' needs '{arg}' set to a move in standard notation — "
-                    f"e.g. <tool>{name} {arg}={example}</tool>; replace {example} with the move you want.")
+                    f"e.g. call:{name}{{{arg}:{example}}} with {arg}={example}; "
+                    f"replace {example} with the move you want.")
     enum = _ENUM_ARGS.get(name)
     if enum:
         arg, allowed = enum
@@ -196,6 +209,9 @@ class ToolExecutor:
             return fmt_white_score(kind, val, depth)
         if name == "best_move":
             return self._best_move(args)
+        if name == "what_if":
+            from .coach_tools import what_if
+            return what_if(self.game, self.engine, args)
         if name == "review_move":
             return self._review(clamp_depth(args, 15))
         if name == "threats":
@@ -249,7 +265,7 @@ class ToolExecutor:
 
     def _board_state(self, fields: str) -> str:
         board = self.game.board
-        known = {"turn", "fen", "last_move", "check", "legal_count", "history"}
+        known = {"turn", "fen", "last_move", "check", "legal_count", "legal", "pieces", "history"}
         basic = {"turn", "last_move", "check", "legal_count"}
         # Be LIBERAL in what we accept. The model sometimes wraps the value in schema-placeholder
         # or list junk (seen live: fields=<['all']>, fields=[all]) — strip the wrapping chars so
@@ -271,6 +287,8 @@ class ToolExecutor:
             "last_move": self.game.san_stack[-1] if self.game.san_stack else "none",
             "check": "yes" if board.is_check() else "no",
             "legal_count": str(board.legal_moves.count()),
+            "legal": "[" + ", ".join(board.san(m) for m in board.legal_moves) + "]",
+            "pieces": _piece_summary(board),
             "history": " ".join(self.game.san_stack) or "none",
         }
         parts = [f"{key}={values[key]}" for key in values if key in requested]

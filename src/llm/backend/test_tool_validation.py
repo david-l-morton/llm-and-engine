@@ -46,6 +46,12 @@ def test_move_without_san_names_the_missing_arg():
     assert out.startswith("error: tool 'move'") and "san=Nf3" in out and "san=..." not in out
 
 
+def test_missing_required_arg_error_does_not_teach_legacy_xml():
+    out = _ex().execute("<tool>move</tool>")
+    assert "<tool>" not in out and "</tool>" not in out
+    assert "call:move" in out and "san=Nf3" in out
+
+
 def test_bad_enum_value_is_rejected_with_the_allowed_set():
     # list_pieces silently defaults a bad color to side-to-move -> wrong data; validate it.
     out = _ex().execute("<tool>list_pieces color=blue</tool>")
@@ -83,6 +89,18 @@ def test_arg_keys_are_case_insensitive():
     assert "turn=" in ex.execute("<tool>board_state FIELDS=basic</tool>")
 
 
+def test_move_positional_san_with_mate_suffix_is_coerced():
+    # LIVE BUG: after best_move returned Qh4#, the model emitted `<tool>move Qh4#</tool>`.
+    # The parser intended to coerce bare SAN into san=..., but a word-boundary regex rejected
+    # the trailing '#', so the executor bounced with "needs san". Mate/check suffixes must run.
+    g = Game()
+    for san in ["f3", "e5", "g4"]:
+        assert g.move(san).startswith("success:")
+    out = ToolExecutor(g, None).execute("<tool>move Qh4#</tool>")
+    assert out.startswith("success: Qh4#")
+    assert "needs 'san'" not in out
+
+
 def test_enum_values_are_case_folded():
     # The model also CAPITALIZES enum values (color=White, kind=Puzzle). The allowed sets are
     # lowercase, so a capitalized value would bounce; the executor folds enum values before validate.
@@ -109,6 +127,15 @@ def test_board_state_never_returns_empty_on_junk_fields():
     # a genuinely unrecognized value falls back to basic rather than empty
     unknown = ex.execute("<tool>board_state fields=xyzzy</tool>")
     assert "turn=white" in unknown and "legal_count=" in unknown
+
+
+def test_board_state_all_includes_pieces_and_legal_moves():
+    g = Game()
+    g.load_fen("6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1")
+    out = ToolExecutor(g, None).execute("<tool>board_state fields=all</tool>")
+    assert "pieces=" in out and "white:[" in out and "black:[" in out
+    assert "R=e1" in out and "K=g8" in out
+    assert "legal=[" in out and "Re8#" in out
 
 
 # --- error labeling: a non-engine tool fault must NOT be reported as a Stockfish outage ---

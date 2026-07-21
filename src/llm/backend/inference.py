@@ -36,13 +36,21 @@ _THIN_HARNESS = _os.environ.get("CHESS_THIN_HARNESS", "0") in ("1", "true", "Tru
 # See docs/findings/2026-06-24-harness-live-vs-benchmark-gap.md + 2026-06-25-train-serve-parity-audit.md.
 _BOARD_HOOK = _os.environ.get("CHESS_BOARD_HOOK", "0") not in ("0", "false", "False")
 
-from llm_dataset.v1.catalog import compute_tools, official_tools
+# v5 NATIVE FORMAT (master switch). The v5 corpus trains IN Gemma's native wire format —
+# structured tool_calls + native <|tool_call>call:NAME{args}<tool_call|> + native <|channel>
+# thinking (docs/reference/native-gemma-format.md). When ON: tool calls are parsed by
+# native_fmt.parse_native_call (the v4 <tool>/<skill> XML recovery is bypassed) and history is
+# re-rendered natively in model_hf. Implies native thinking (per-mode). OFF -> v4 serve unchanged.
+_NATIVE_FMT = _os.environ.get("CHESS_NATIVE_FORMAT", "0") not in ("0", "false", "False")
+
+from llm_dataset.v1.catalog import compute_tools, harness_tools, official_tools
 from llm_training.system_prompt import build_system
 
 from .context_window import ContextWindow, WindowConfig, estimate_tokens
 from .manifest_view import generic_result_signal, live_tool_names
 from .skills import load_skills
 from .tool_hints import routing_hints, skill_hints, matched_calls
+from .native_fmt import parse_native_call
 from .toolfmt import parse_call
 from .tools import ToolExecutor
 
@@ -115,8 +123,10 @@ def _build_window(model: "ModelBackend") -> ContextWindow:
 
 
 def contains_tool_call(text: str) -> bool:
-    # Gemma natively emits <tool_code>…</tool_code>; treat it as a tool call too.
-    return any(t in text for t in ("<tool>", "</tool>", "<tool_code>", "</tool_code>"))
+    # Gemma natively emits <tool_code>…</tool_code>; treat it as a tool call too. v5-native
+    # emits <|tool_call>…<tool_call|> — detect it so a leaked native call never reaches the user.
+    return any(t in text for t in ("<tool>", "</tool>", "<tool_code>", "</tool_code>",
+                                   "<|tool_call>", "<tool_call|>"))
 
 
 def narrate_tool_result(tool_result: str) -> str:
@@ -313,6 +323,8 @@ def _result_signal(result: str) -> str | None:
     if t.startswith("review:"):
         m = _r.search(r"label=(\w+)", t)
         return m.group(1) if m else None
+    if t.startswith("board_state:"):
+        return None
     # Not a chess result with a precise SAN/eval/label token — fall back to the domain-neutral
     # signal so a plugin tool's result (convert/scale/metronome/...) is grounding-checkable too.
     return generic_result_signal(t)
@@ -478,6 +490,8 @@ def normalize_tool_call(text: str) -> str:
 _TOOL_NAMES = sorted(
     {t["name"] for t in official_tools()} | {t["name"] for t in compute_tools()} | {"load_skill"},
     key=len, reverse=True)
+_CHESS_PLUGIN_TOOL_NAMES = {"name_opening", "opening_ideas", "accuracy_report", "find_blunders"}
+_THIN_BOARD_GROUNDING = {"board_state", "legal_moves", "threats"}
 _NAME_ALT = "|".join(_re.escape(n) for n in _TOOL_NAMES)
 
 
@@ -519,6 +533,11 @@ def extract_call(decision: str, allowed: "set[str] | None" = None) -> str | None
     `allowed` (the harness passes live_tool_names(plugin_context)) makes tagless/malformed
     recovery PLUGIN-AWARE: when an enabled plugin contributes new tool names, recover their
     leaked calls too. Default None keeps the chess-only behaviour exactly (no regression)."""
+    # v5 NATIVE: the model emits `<|tool_call>call:NAME{args}<tool_call|>`. Translate it to the
+    # canonical `<tool>NAME k=v</tool>` and return — the v4 <skill>/<tool_code>/strip recovery
+    # below is for the custom-XML corpus and must NOT run on native output (it would delete args).
+    if _NATIVE_FMT:
+        return parse_native_call(decision)
     malformed, echo, bare = _MALFORMED, _ECHO, _BARE
     if allowed:
         names = frozenset(_TOOL_NAMES) | frozenset(allowed)
@@ -612,6 +631,18 @@ _GOAL_TAG = _re.compile(r"<goal>(.*?)</goal>", _re.DOTALL)
 # compaction miner, which wants a fully-closed block.
 _GOAL_OPEN = _re.compile(r"<goal>\s*(.*?)\s*(?:</goal>|(?=<think>|<plan>|<skill>|<tool>)|$)", _re.DOTALL)
 _THINK_TAG = _re.compile(r"<think>(.*?)</think>", _re.DOTALL)
+# v4.1: Gemma's NATIVE thinking block (enable_thinking). Stripped to the panel exactly
+# like our <think>. `<|channel>thought\n…<channel|>` — tolerate a missing close (cut by
+# the action) and stray channel/think markers left when decoding keeps special tokens.
+_NATIVE_THINK = _re.compile(r"<\|channel>thought\n?(.*?)(?:<channel\|>|$)", _re.DOTALL)
+# Strip ANY leftover native single-token marker from the VISIBLE reply: the turn-ender
+# `<turn|>` (kept in the decode for parsing, so it leaks into the bubble), plus stray
+# `<|channel>`/`<channel|>`, `<|tool_call>`/`<tool_call|>`, `<|tool_response>`/…, the quote
+# token `<|"|>`, etc. Matches the native pipe-convention `<|X>` / `<X|>` only — v4 tags
+# (`<tool>`, `</skill>`, `<think>`) have NO pipe, so they're untouched.
+_STRAY_NATIVE = _re.compile(r"<\|[^<>]*>|<[^<>]*\|>")
+# v4.1 auto-router verdict: the isolated classifier pass ends with "reasoning = yes|no".
+_AUTO_VERDICT = _re.compile(r"reasoning\s*=\s*(yes|no)", _re.I)
 _PLAN_BOX = _re.compile(r"-\s*\[[ xX]\]\s*.+?\(([^)]+)\)")
 _SKILL_ARG = _re.compile(r"name=([A-Za-z0-9_][A-Za-z0-9_-]*)")
 
@@ -625,11 +656,13 @@ def _split_reasoning(reply: str) -> tuple[str, list[str], str | None]:
     only the tag blocks, leaves all other prose intact."""
     text = reply or ""
     thinks = [m.group(1).strip() for m in _THINK_TAG.finditer(text) if m.group(1).strip()]
+    thinks += [m.group(1).strip() for m in _NATIVE_THINK.finditer(text) if m.group(1).strip()]
     gm = _GOAL_OPEN.search(text)
     goal = gm.group(1).strip() if gm and gm.group(1).strip() else None
     # Strip the goal FIRST: an unclosed <goal> is bounded by the following <think>/<skill> tag, so
     # removing <think> first would delete that boundary and let the goal strip run to end-of-text.
-    visible = _THINK_TAG.sub("", _GOAL_OPEN.sub("", text))
+    visible = _NATIVE_THINK.sub("", _THINK_TAG.sub("", _GOAL_OPEN.sub("", text)))
+    visible = _STRAY_NATIVE.sub("", visible)   # any leftover native markers (decode kept specials)
     visible = _re.sub(r"\n{3,}", "\n\n", visible).strip()
     return visible, thinks, goal
 
@@ -681,7 +714,28 @@ def serving_tool_manifest(plugin_context: dict | None = None) -> list[dict]:
     """The full callable tool manifest: official catalog tools + the domain-neutral
     compute tool (calc) + enabled plugins' tools."""
     from . import plugins
-    return official_tools() + compute_tools() + plugins.plugin_tools(plugin_context)
+    return harness_tools() + official_tools() + compute_tools() + plugins.plugin_tools(plugin_context)
+
+
+def _flat_catalog(skills_index: list[dict], tool_manifest: list[dict]) -> tuple[list[dict], list[dict]]:
+    """v5-native parity: the v5 corpus trained on a FLAT pure-chess catalog — skills with NO
+    plugin provenance, tools with NO applies_when gating, and an EMPTY plugin_context (so
+    build_system renders no `[chess-official]` / `[game_in_progress]` tags and no PLUGIN CONTEXT
+    line). The live serve manifest carries all that decoration; rendering it to a v5 model is
+    off-distribution and was making the model load the PLUGIN name ('chess-official') instead of
+    the skill ('chess-coach') and loop. Strip the decoration so serve == the v5 training shape."""
+    skills = [{"name": s["name"], "description": s.get("description", "")} for s in skills_index]
+    tools = [{"name": t["name"], "description": t.get("description", ""), "args": t.get("args", {})}
+             for t in tool_manifest]
+    return skills, tools
+
+
+def serving_native_tools(plugin_context: dict | None = None) -> list[dict]:
+    """Native Gemma tool declarations for the same flat catalog used in the v5 prompt."""
+    from llm_training.native_tools import manifest_to_native_tools
+    pc = plugin_context or PLUGIN_CONTEXT
+    _, tools = _flat_catalog(serving_skills_index(pc), serving_tool_manifest(pc))
+    return manifest_to_native_tools(tools, include_descriptions=False)
 
 
 def build_system_prompt(agent_overlay: str = "", plugin_context: dict | None = None, game=None,
@@ -690,8 +744,13 @@ def build_system_prompt(agent_overlay: str = "", plugin_context: dict | None = N
     # (same build_system signal). Default "" keeps current serve behavior until the
     # toggle is wired to it post-training (reconcile with the StagedLoop then).
     pc = plugin_context or PLUGIN_CONTEXT
-    base = build_system(serving_skills_index(pc), serving_tool_manifest(pc), pc, agent_overlay,
-                        reasoning_mode=reasoning_mode)
+    if _NATIVE_FMT:
+        skills, tools = _flat_catalog(serving_skills_index(pc), serving_tool_manifest(pc))
+        base = build_system(skills, tools, {}, agent_overlay, reasoning_mode=reasoning_mode,
+                            include_tools=False)
+    else:
+        base = build_system(serving_skills_index(pc), serving_tool_manifest(pc), pc, agent_overlay,
+                            reasoning_mode=reasoning_mode)
     from . import plugins  # prompt-start hooks: pre-load always-on plugin context
     # Gated for train/serve parity: training never had a board-state line in the system prompt.
     hook = plugins.prompt_start({"game": game}, pc) if _BOARD_HOOK else ""
@@ -733,7 +792,8 @@ class CoachLoop:
         return forced
 
     @staticmethod
-    def _verify_fulfilled(convo: list[dict], gen_quiet, user_message: str, draft: str) -> str | None:
+    def _verify_fulfilled(convo: list[dict], gen_quiet, user_message: str, draft: str,
+                          goal: str = "") -> str | None:
         """Design B — the robust self-verification step. After a context-only (skill-load)
         turn produces a final reply, ask the model whether that draft actually DID what the
         user asked, or merely loaded context / asked back ("skill loaded, what would you
@@ -742,8 +802,9 @@ class CoachLoop:
         None. Model-driven (not keyword matching) so it generalizes to any phrasing/skill.
         Runs QUIET (no token streaming) — the verdict is scaffolding, not user-facing. The
         caller gates this to skill-load-without-fact turns and to a single pass."""
+        goal_line = f' The active goal is: "{goal}".' if goal else ""
         convo.append({"role": "user", "content":
-            f'Self-check before you reply. The user asked: "{user_message}". Your draft '
+            f'Self-check before you reply.{goal_line} The user asked: "{user_message}". Your draft '
             f'reply is: "{draft}". Did you actually DO what they asked, or did you only load '
             "a skill / ask them what they want? If you fully answered, reply with the single "
             "word DONE. If not, output the ONE next tool call that fulfils the request now "
@@ -823,6 +884,26 @@ class CoachLoop:
             "context": ctx_stats.as_payload(),
         }
 
+    def _auto_needs_reasoning(self, user_message: str) -> bool:
+        """v4.1 auto-router: an ISOLATED classifier pass (no harness, no history) that decides
+        whether the request needs reasoning. It reasons briefly (native) then ends with
+        'reasoning = yes|no', which we parse. Default to yes (reason) if unparseable — safer to
+        reason than to wrongly skip. The backend then runs the MAIN turn with reasoning on/off."""
+        import inspect as _ins
+        sysp = ("You are a routing classifier. Decide whether answering the user's request WELL "
+                "needs step-by-step reasoning (analysis, multi-step logic, careful grounding), or "
+                "can be answered directly. Reason briefly, then end with EXACTLY one line: "
+                "'reasoning = yes' (needs reasoning) or 'reasoning = no' (answer directly).")
+        msgs = [{"role": "system", "content": sysp}, {"role": "user", "content": user_message}]
+        try:
+            kw = ({"enable_thinking": True}
+                  if "enable_thinking" in _ins.signature(self.model.generate).parameters else {})
+            out = self.model.generate(msgs, 96, [], **kw) or ""
+        except Exception:
+            return True
+        m = _AUTO_VERDICT.search(out)
+        return m.group(1).lower() != "no" if m else True
+
     def respond(self, history: list[dict], user_message: str, coverage: bool = True,
                 on_event=None, reasoning_mode: str = "", memory_block: str = "") -> dict:
         """history: prior user/assistant turns (no system). Returns the reply,
@@ -855,7 +936,12 @@ class CoachLoop:
         # bundles (user-skills/synthetic-pack) that register NO runtime tools — those stay chess
         # (live_names - chess = empty -> crutch on); only a bundle that adds real non-chess tools
         # (life-skills) flips it off.
-        chess_domain = not (live_names - set(_TOOL_NAMES))     # any non-chess tool callable -> False
+        chess_tools = set(_TOOL_NAMES) | _CHESS_PLUGIN_TOOL_NAMES
+        chess_domain = not (live_names - chess_tools)     # any non-chess tool callable -> False
+        # v5-native: AUTO is OUR trained harness policy, not a Gemma mode. Keep the AUTO
+        # system instruction and enable Gemma's native thinking channel so the model self-gates
+        # inside the main loop; do not rewrite through the old v4.1 classifier shim.
+        _native = _NATIVE_FMT or _os.environ.get("CHESS_NATIVE_THINK", "0") not in ("0", "false", "False")
         system = build_system_prompt(self.agent_overlay, self.plugin_context,
                                      self.executor.game, reasoning_mode=reasoning_mode)
         # Off-distribution serve-only nudges — OFF by default so the live prompt matches the bare
@@ -871,15 +957,24 @@ class CoachLoop:
             system += "\n\n" + memory_block
         # Coverage set: tool -> canonical call for each detected intent. Empty on a finished game,
         # when coverage is off, or outside the chess domain (the triggers are chess-specific).
-        required = ({} if (game_over or not coverage or not chess_domain or _THIN_HARNESS)
-                    else matched_calls(user_message))
+        if game_over or not coverage or not chess_domain:
+            required = {}
+        else:
+            required = matched_calls(user_message)
+            if _THIN_HARNESS:
+                # Thin mode should drop broad rescue routing (eval/best_move/etc.), but keep the
+                # minimal board-fact safety rail. With BOARD_HOOK off, board-dependent explanations
+                # otherwise become prose-only and the 4B hallucinates pieces/attacks from priors.
+                required = {k: v for k, v in required.items() if k in _THIN_BOARD_GROUNDING}
         kept_history, ctx_stats = self.window.fit(system, history, user_message, compress=True)
         # Clever compaction: when old turns are evicted, their distilled note (goal/plan
         # anchor + what's already done) rides the system prompt so the model keeps the
         # thread instead of forgetting. Empty string when nothing was evicted.
         sys_content = system + (("\n\n" + ctx_stats.digest) if ctx_stats.digest else "")
-        convo = [{"role": "system", "content": sys_content}, *kept_history,
-                 {"role": "user", "content": user_message}]
+        system_msg = {"role": "system", "content": sys_content}
+        if _NATIVE_FMT:
+            system_msg["_native_tools"] = serving_native_tools(self.plugin_context)
+        convo = [system_msg, *kept_history, {"role": "user", "content": user_message}]
         new_turns = [{"role": "user", "content": user_message}]
         tool_calls: list[str] = []
         tool_results: list[str] = []
@@ -890,24 +985,34 @@ class CoachLoop:
         plan_nudges = 0                # plan-box steers used this turn (cap = number of boxes)
         reload_nudges = 0              # "you already loaded that skill — use it" steers used this turn
         goal_shown = [False]           # emit the <goal> to its panel once, when first seen
+        active_goal = ""               # model-declared objective for this turn's stop check
 
         # True token streaming: when the caller wants events AND the backend supports it,
         # stream each generation's tokens out as `token` events so the UI fills live. The
         # frontend clears a provisional bubble when the generation turns out to be a tool
         # decision (tool event), and keeps it when it's the final reply.
         import inspect as _inspect
-        can_stream = on_event is not None and "on_token" in _inspect.signature(self.model.generate).parameters
+        _gen_params = _inspect.signature(self.model.generate).parameters
+        can_stream = on_event is not None and "on_token" in _gen_params
+        # v4.1: native thinking is per-mode (fast=off, think/plan=on) — but ONLY when native is
+        # active and the backend's generate accepts the kwarg. Otherwise we pass nothing and the
+        # backend keeps its own default (v4 serve unchanged).
+        think_on = _native and (reasoning_mode or "").strip().lower() not in ("", "fast")
+        can_think = _native and ("enable_thinking" in _gen_params)
 
         def gen(mx: int, stop: list[str]) -> str:
+            kw = {"enable_thinking": think_on} if can_think else {}
             if can_stream:
                 return self.model.generate(convo, mx, stop,
-                                           on_token=lambda t: on_event({"type": "token", "text": t})).strip()
-            return self.model.generate(convo, mx, stop).strip()
+                                           on_token=lambda t: on_event({"type": "token", "text": t}),
+                                           **kw).strip()
+            return self.model.generate(convo, mx, stop, **kw).strip()
 
         def gen_quiet(mx: int, stop: list[str]) -> str:
             # never streams: internal scaffolding (answer-retry, self-verify) whose tokens
             # must NOT leak into the user's chat bubble.
-            return self.model.generate(convo, mx, stop).strip()
+            kw = {"enable_thinking": think_on} if can_think else {}
+            return self.model.generate(convo, mx, stop, **kw).strip()
 
         # Per-step decode budget: fast mode replies are concise -> a tighter cap bounds runaways
         # (with the regen guard below as the no-truncation safety net); reasoning modes keep the
@@ -925,9 +1030,10 @@ class CoachLoop:
         verified = False   # the self-verify step (Design B) runs at most once per turn
         for _ in range(MAX_TOOL_CALLS):
             raw = gen(step_cap, ACTION_STOP)
-            if on_event and not goal_shown[0]:  # surface the objective to the goal panel early
-                gm = _GOAL_OPEN.search(raw)      # tolerant: pins even an unclosed <goal>
-                if gm and gm.group(1).strip():
+            gm = _GOAL_OPEN.search(raw)          # tolerant: pins even an unclosed <goal>
+            if gm and gm.group(1).strip():
+                active_goal = gm.group(1).strip()
+                if on_event and not goal_shown[0]:  # surface the objective to the goal panel early
                     on_event({"type": "goal", "content": gm.group(1).strip()})
                     goal_shown[0] = True
             decision = extract_call(raw, allowed=live_names)  # canonical call (plugin-aware recovery) or None
@@ -995,10 +1101,13 @@ class CoachLoop:
                         # probe + deflection handling below, so behavior on them is unchanged.
                         suspicious = (_is_deflection(reply) or _is_ask_back(reply)
                                       or len(reply.strip()) < 40)
-                        if (not _THIN_HARNESS and coverage and not verified
-                                and loaded_skill_only and suspicious):
+                        goal_context_only = bool(active_goal) and loaded_skill_only
+                        if (not verified and loaded_skill_only
+                                and (goal_context_only
+                                     or (not _THIN_HARNESS and coverage and suspicious))):
                             verified = True
-                            nxt = self._verify_fulfilled(convo, gen_quiet, user_message, reply)
+                            nxt = self._verify_fulfilled(convo, gen_quiet, user_message, reply,
+                                                         active_goal)
                             if nxt is not None:
                                 decision = nxt           # deflection that NEEDS a tool -> continue
                             elif _is_deflection(reply):

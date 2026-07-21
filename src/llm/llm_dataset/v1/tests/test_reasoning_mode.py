@@ -7,6 +7,7 @@ from collections import Counter
 from llm_dataset.v1.renderer.thinking import (
     MODES, gated_answer, gated_fix, gated_think, pick_mode,
 )
+from llm_dataset.v1.renderer.tags import tool_call_msg
 from llm_dataset.v1.validate import validate_row
 from llm_training.system_prompt import build_system
 
@@ -39,6 +40,19 @@ def test_auto_thinks_only_on_hard_steps():
     assert "<think>" in gated_answer(1, "x", mode="auto")        # goal-met check is hard
 
 
+def test_attach_reasoning_traces_keeps_fast_silent():
+    from llm_dataset.v1.renderer.reasoning_traces import attach_reasoning_traces
+
+    think_msgs = [{"role": "user", "content": "best move?"}, tool_call_msg("best_move", {"depth": 15}),
+                  {"role": "assistant", "content": "Re8 is mate."}]
+    attach_reasoning_traces(think_msgs, mode="think", seed=7, goal="best move?")
+    assert all("<think>" in m.get("reasoning", "") for m in think_msgs if m.get("role") == "assistant")
+
+    fast_msgs = [{"role": "user", "content": "best move?"}, tool_call_msg("best_move", {"depth": 15})]
+    attach_reasoning_traces(fast_msgs, mode="fast", seed=7, goal="best move?")
+    assert all(not m.get("reasoning") for m in fast_msgs)
+
+
 def _fast_row(with_think: bool) -> dict:
     content = ("<think>plan.</think>\n" if with_think else "") + "First.\n<tool>eval depth=15</tool>"
     return {
@@ -67,6 +81,13 @@ def test_validator_rejects_think_in_fast_row():
 
 def test_system_prompt_renders_mode_line():
     assert "FAST" in build_system([], [], {}, reasoning_mode="fast")
-    assert "AUTO" in build_system([], [], {}, reasoning_mode="auto")
     assert "THINK" in build_system([], [], {}, reasoning_mode="think")
+    # v5-native: reasoning is Gemma-native (enable_thinking). AUTO is its own line (reason as
+    # much as the task needs) and, like fast/think, adds NO custom <goal>/<think> structure.
+    auto = build_system([], [], {}, reasoning_mode="auto")
+    assert "AUTO" in auto and "<goal>" not in auto
+    # Only PLAN mode keeps the visible <goal>/<plan> deliverable the serve plan-gate maps to boxes.
+    assert "<goal>" in build_system([], [], {}, reasoning_mode="plan")
+    # The mode lines no longer instruct the custom <think> tag (native handles reasoning).
+    assert "<think>" not in build_system([], [], {}, reasoning_mode="think")
     assert "Reasoning mode" not in build_system([], [], {})  # unset -> no line (back-compat)
