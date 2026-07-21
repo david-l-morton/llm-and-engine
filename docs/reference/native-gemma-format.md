@@ -51,14 +51,18 @@ Note the asymmetric pipe convention: opener `<\|X>`, closer `<X\|>`. The OLD Gem
    it is DROPPED (this was the v1–v4 [[gemma-template-drops-tool-role]] bug). => emit structured
    `tool_calls`, keep `role:"tool"` results; the old `remap_tool_messages` hack is REMOVED, not ported.
 2. **`strip_thinking()` deletes any literal `<|channel>...<channel|>` from model CONTENT.** Thinking can
-   never live as text in `content` — it must go through the `reasoning` field. => v5-native OMITS thinking
-   from training text entirely; the base model's native reasoning is invoked at serve via
-   `enable_thinking`, never trained as stubs.
+   never live as text in `content` — it must go through the native thinking channel. => v5-native trains
+   with the same `enable_thinking` prompt signal used at serve (fast off, think/auto/plan on), but does
+   not train custom `<think>` stubs as answer text.
 3. **Consecutive assistant messages merge into ONE `<|turn>model ... <turn|>` block** (the template
    suppresses a duplicate `<|turn>model` when the previous non-tool message was also assistant). So a
    multi-step "think → call → (response) → answer" is one model turn.
 4. **Generation prompt tail is `<|turn>model\n` for both enable_thinking True and False** — the only
    difference is the `<|think|>` token at the system top.
+5. **v5 uses native `tools=` as the tool list.** The prose system prompt omits `AVAILABLE TOOLS` in
+   native train/serve because the template already renders every function declaration. Function names
+   and arg schemas are kept; function descriptions are blanked on the v5 path to keep all targets inside
+   the 1920-token SFT window. Skill names/descriptions stay in prose because `load_skill` needs them.
 
 ## Loss mask rule (v5-native)
 
@@ -71,7 +75,9 @@ inside a model turn). Mask everything else: system, tool declarations, user, `<|
 
 - `fast` → `enable_thinking=False` (no `<|think|>`, direct answer)
 - `think` → `enable_thinking=True` (native channel reasoning)
-- `auto` → `enable_thinking=True` + contract instruction to reason only on hard steps
+- `auto` → `enable_thinking=True` + our `Reasoning mode: AUTO` contract instruction. Gemma
+  has no built-in auto mode; the harness trains the model to self-gate inside the main loop
+  (little/no reasoning on easy steps, more on hard decisions).
 
 ## Verification
 
