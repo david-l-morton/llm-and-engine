@@ -7,9 +7,9 @@ before a 12h SIGKILL, or stage a resume from a prior session.
 Paste into a Kaggle/Colab cell:
 
     from llm.llm_training.hub_recover import push, pull, status
-    status("RyanDev1st/gemma4-chesscoach-ckpt")                 # what's on the Hub now?
-    push("runs/<OUTPUT>", "RyanDev1st/gemma4-chesscoach-ckpt")  # bank checkpoint/ + best/
-    pull("runs/<OUTPUT>", "RyanDev1st/gemma4-chesscoach-ckpt")  # restore before --resume
+    status("david-l-morton/gemma4-chesscoach-ckpt")                 # what's on the Hub now?
+    push("runs/<OUTPUT>", "david-l-morton/gemma4-chesscoach-ckpt")  # bank checkpoint/ + best/
+    pull("runs/<OUTPUT>", "david-l-morton/gemma4-chesscoach-ckpt")  # restore before --resume
 
 Forces the LFS upload path (xet off) — the same fix the trainer now applies — so this
 works on stock Kaggle images without hf_xet.

@@ -12,7 +12,7 @@ Parent: none
 - `src/llm/llm_dataset/` = full validation/audit/replay/dedupe/patch library, **no orchestrator**, never run on the human slices.
 - `src/llm/llm_runtime/` = 3-phase loop expecting **JSON router/narrator payloads** — diverges from spec's `<tool>NAME arg=value</tool>` text format. **Stranded; do not use.**
 - `src/llm/gemma_chat_site/` = generic stdlib chat UI (loads `src/models/gemma4` via AutoModelForCausalLM, CPU). **Not** the 3-panel chess layout; no board/eval/tool loop. Needs rebuild.
-- Pre-checks: E2B shards complete ✓; `<tool>`/`</tool>` survive chat template roundtrip ✓; HF auth ✓ (RyanDev1st); token in HF cache (no env needed).
+- Pre-checks: E2B shards complete ✓; `<tool>`/`</tool>` survive chat template roundtrip ✓; HF auth ✓ (david-l-morton); token in HF cache (no env needed).
 
 ## Plan (sequential; new code ≤200 lines/file under `src/llm/`; never edit train_cuda.py)
 1. **Dataset** — orchestrator script: run audit/schema/mode/routing checks on all 10 human slices; tone-fix flagged cold/robotic narration (keep tool calls/results intact); drop dup C; **author slice D (315)** per §6.1-D; replay-validate vs Stockfish; stratified 90/10 → overwrite `data/sft/chess_assistant_v3_train.jsonl` / `_val.jsonl` (target 3500). Findings report under `legacy/findings/`.

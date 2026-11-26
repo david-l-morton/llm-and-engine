@@ -19,7 +19,7 @@ RANK = 16
 TARGETS = "all-linear"
 LR = "0.0001"
 OUTPUT = "gemma4_chess_e4b_kaggle"
-CKPT_REPO = "RyanDev1st/gemma4-chesscoach-ckpt-v5"
+CKPT_REPO = "david-l-morton/gemma4-chesscoach-ckpt-v5"
 
 
 @dataclass(frozen=True)

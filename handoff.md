@@ -175,7 +175,7 @@ If native schema doesn't work at all → we may need to stick with a custom harn
 
 ## 8. Colab / serve
 
-- Colab link: `https://colab.research.google.com/github/RyanDev1st/llm-and-engine/blob/feat/gguf-quant-bench/src/llm/llm_training/colab_serve_e4b.ipynb`
+- Colab link: `https://colab.research.google.com/github/david-l-morton/llm-and-engine/blob/feat/gguf-quant-bench/src/llm/llm_training/colab_serve_e4b.ipynb`
 - Latest pushed HEAD: `811e0862`
 - Cell 3 must reset to `FETCH_HEAD`, not a hardcoded branch ref
 - Backend tests: `PYTHONPATH=src/llm python -m pytest src/llm/backend -q` → **295 passed**

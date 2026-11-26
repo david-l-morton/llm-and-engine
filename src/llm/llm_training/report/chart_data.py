@@ -30,13 +30,13 @@ COND_VAL = {
 
 # --- E4B training history: each retrain fixed a specific diagnosed failure (git log) ---
 VERSIONS = [
-    {"label": "v2", "date": "2026-06-17", "repo": "RyanDev1st/gemma4-chesscoach-ckpt-v2",
+    {"label": "v2", "date": "2026-06-17", "repo": "david-l-morton/gemma4-chesscoach-ckpt-v2",
      "sub": "best", "why": "attn-only adapter couldn't emit the harness format",
      "fix": "all-linear LoRA targets + honor lora_dropout", "verb": None},
-    {"label": "v3", "date": "2026-06-18", "repo": "RyanDev1st/gemma4-chesscoach-ckpt-v3",
+    {"label": "v3", "date": "2026-06-18", "repo": "david-l-morton/gemma4-chesscoach-ckpt-v3",
      "sub": "best", "why": "format correct, but skill/tool NAMES corrupted on copy",
      "fix": "up-weight control tags in loss + decode penalties OFF", "verb": None},
-    {"label": "v4", "date": "2026-06-19", "repo": "RyanDev1st/gemma4-chesscoach-ckpt-v4",
+    {"label": "v4", "date": "2026-06-19", "repo": "david-l-morton/gemma4-chesscoach-ckpt-v4",
      "sub": "best", "why": "names still imperfect; extend the loss weight to names + train longer",
      "fix": "FORMAT_WEIGHT on skill/tool names + 1000 steps + hardened base harness", "verb": 0.887},
 ]

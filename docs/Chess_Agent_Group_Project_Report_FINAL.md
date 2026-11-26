@@ -299,7 +299,7 @@ Future work should focus on evaluating the language agent with real chess learne
 4. Hu, E. J., Shen, Y., Wallis, P., Allen-Zhu, Z., Li, Y., Wang, S., Wang, L., & Chen, W. (2021). LoRA: Low-Rank Adaptation of Large Language Models. arXiv:2106.09685.
 5. Dettmers, T., Pagnoni, A., Holtzman, A., & Zettlemoyer, L. (2023). QLoRA: Efficient Finetuning of Quantized LLMs. arXiv:2305.14314.
 6. Unsloth QLoRA framework. https://github.com/unslothai/unsloth
-7. Project source code. https://github.com/RyanDev1st/llm-and-engine
+7. Project source code. https://github.com/david-l-morton/llm-and-engine
 8. Project EMO (prior lab work): SFT and DPO for Vietnamese guided tutoring. [INSERT EMO GITHUB REPO URL HERE], 2025.
 
 ---

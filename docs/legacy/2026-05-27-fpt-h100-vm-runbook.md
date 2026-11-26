@@ -12,7 +12,7 @@ This runbook targets Ubuntu GPU VM with public SSH access. It prepares repo code
 
 - Bootstrap script: `scripts/fpt_qwen_vm_bootstrap.sh`.
 - Model: `qwen3.6:27b-q4_K_M` via Ollama.
-- Branch: `feat/chess-coach-sft` from `https://github.com/RyanDev1st/llm-and-engine.git`.
+- Branch: `feat/chess-coach-sft` from `https://github.com/david-l-morton/llm-and-engine.git`.
 - Prior local verification: `PYTHONPATH=src/llm python -m pytest src/llm/backend/test_colab_config.py src/llm/llm_training/test_training_defaults.py -q` passed with 13 tests.
 
 # Next
@@ -24,7 +24,7 @@ This runbook targets Ubuntu GPU VM with public SSH access. It prepares repo code
    ```
 3. Bootstrap VM:
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/RyanDev1st/llm-and-engine/feat/chess-coach-sft/scripts/fpt_qwen_vm_bootstrap.sh -o fpt_qwen_vm_bootstrap.sh
+   curl -fsSL https://raw.githubusercontent.com/david-l-morton/llm-and-engine/feat/chess-coach-sft/scripts/fpt_qwen_vm_bootstrap.sh -o fpt_qwen_vm_bootstrap.sh
    bash fpt_qwen_vm_bootstrap.sh
    ```
 4. Start web server:

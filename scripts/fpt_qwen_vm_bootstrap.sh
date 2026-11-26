@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_URL="${CHESS_REPO_URL:-https://github.com/RyanDev1st/llm-and-engine.git}"
+REPO_URL="${CHESS_REPO_URL:-https://github.com/david-l-morton/llm-and-engine.git}"
 BRANCH="${CHESS_BRANCH:-feat/chess-coach-sft}"
 WORKDIR="${CHESS_WORKDIR:-$HOME/llm-and-engine}"
 MODEL="${OLLAMA_MODEL:-qwen3.6:27b-q4_K_M}"

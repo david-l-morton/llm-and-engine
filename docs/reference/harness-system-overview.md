@@ -50,9 +50,9 @@ Design rationale: `docs/reference/2026-05-23-chess-coach-sft-design.md`. Termino
 - **v3** (2026-06-18): format correct but skill/tool **names** corrupted on copy. Fix → up-weight
   control tags in the loss + decode penalties OFF.
 - **v4** (2026-06-19, current): extend the loss weight to **names** + longer training + hardened base
-  harness. This is the benchmarked adapter (`RyanDev1st/gemma4-chesscoach-ckpt-v4`).
+  harness. This is the benchmarked adapter (`david-l-morton/gemma4-chesscoach-ckpt-v4`).
 - A prior **E2B** production adapter (attn-only r=8) exists as the generation-before baseline
-  (`RyanDev1st/gemma4-chesscoach-e2b`, private). Caveat: older training contract → its score on the
+  (`david-l-morton/gemma4-chesscoach-e2b`, private). Caveat: older training contract → its score on the
   current contract is "old weights on today's task," a valid but specific comparison.
 
 ## 3. The harness contract (the heart of the system)
